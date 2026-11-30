@@ -16,8 +16,26 @@ from oreon_build.models import Release, ReleaseMonitorTaigaIssue
 logger = logging.getLogger(__name__)
 
 
-def issue_subject(package: str) -> str:
-    return package + " is outdated"
+def issue_subject(package: str, releasename: str) -> str:
+    return package + " is outdated (" + releasename + ")"
+
+
+_SEVERITY_RANK = {
+    "Wishlist": 1,
+    "Minor": 2,
+    "Normal": 3,
+    "Important": 4,
+    "Critical": 5,
+}
+_SEVERITY_CANON = {name.casefold(): name for name in _SEVERITY_RANK}
+
+
+def _canon_severity(raw: str) -> str | None:
+    return _SEVERITY_CANON.get((raw or "").strip().casefold())
+
+
+def severity_for_package(package: str, severities: dict[str, str]) -> str | None:
+    return severities.get(package)
 
 
 def issue_body(package: str, current: str, latest: str) -> str:
@@ -30,17 +48,19 @@ def issue_body(package: str, current: str, latest: str) -> str:
     )
 
 
-def parse_groups(text: str) -> dict[str, list[str]]:
+def _walk_groups(text: str) -> list[tuple[str, str, list[str], str]]:
+    section = ""
     maintainers: list[str] = []
     packages: list[str] = []
-    out: dict[str, list[str]] = {}
+    severity = ""
+    rows: list[tuple[str, str, list[str], str]] = []
 
     def flush() -> None:
         if not packages:
             return
         names = [m.strip() for m in maintainers if m.strip()]
         for pkg in packages:
-            out[pkg] = list(names)
+            rows.append((section, pkg, list(names), severity))
 
     for raw in text.splitlines():
         line = raw.strip()
@@ -48,8 +68,10 @@ def parse_groups(text: str) -> dict[str, list[str]]:
             continue
         if line.startswith("[") and line.endswith("]"):
             flush()
+            section = line[1:-1].strip()
             maintainers = []
             packages = []
+            severity = ""
             continue
         key, sep, value = line.partition(":")
         if not sep:
@@ -60,7 +82,28 @@ def parse_groups(text: str) -> dict[str, list[str]]:
             maintainers = [part.strip() for part in value.split(",") if part.strip()]
         elif key == "packages":
             packages = [part.strip() for part in value.split(",") if part.strip()]
+        elif key == "severity":
+            severity = value
     flush()
+    return rows
+
+
+def parse_groups(text: str) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for _section, pkg, names, _severity in _walk_groups(text):
+        out[pkg] = names
+    return out
+
+
+def package_severities(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for _section, pkg, _names, raw in _walk_groups(text):
+        canon = _canon_severity(raw)
+        if not canon:
+            continue
+        prev = out.get(pkg)
+        if prev is None or _SEVERITY_RANK[canon] > _SEVERITY_RANK[prev]:
+            out[pkg] = canon
     return out
 
 
@@ -124,23 +167,53 @@ class TaigaClient:
             page += 1
         return users
 
+    async def severities(self, project_id: int) -> dict[str, int]:
+        rows = await self._get("/severities", {"project": project_id})
+        out: dict[str, int] = {}
+        for row in rows if isinstance(rows, list) else []:
+            name = str(row.get("name") or "").strip()
+            if name and row.get("id") is not None:
+                out[name] = int(row["id"])
+        return out
+
     async def create_issue(
         self,
         project_id: int,
         subject: str,
         description: str,
         assignee_ids: list[int],
+        severity_id: int | None = None,
     ) -> int:
         payload: dict[str, Any] = {
             "project": project_id,
             "subject": subject,
             "description": description,
         }
+        if severity_id is not None:
+            payload["severity"] = severity_id
         if assignee_ids:
             payload["assigned_to"] = assignee_ids[0]
             payload["watchers"] = assignee_ids
         data = await self._post("/issues", payload)
         return int(data["id"])
+
+    async def sync_issue(self, issue_id: int, subject: str, severity_id: int | None) -> None:
+        cur = await self._get("/issues/" + str(issue_id))
+        payload: dict[str, Any] = {"version": cur["version"]}
+        if cur.get("subject") != subject:
+            payload["subject"] = subject
+        if severity_id is not None and cur.get("severity") != severity_id:
+            payload["severity"] = severity_id
+        if len(payload) == 1:
+            return
+        r = await self.client.patch(
+            self.base + "/issues/" + str(issue_id),
+            json=payload,
+            headers=self.headers,
+        )
+        if r.status_code == 404:
+            return
+        r.raise_for_status()
 
     async def delete_issue(self, issue_id: int) -> None:
         r = await self.client.delete(self.base + "/issues/" + str(issue_id), headers=self.headers)
@@ -199,16 +272,25 @@ async def file_outdated_taiga_issues(release_id: int | None, rows: list[dict[str
             api = TaigaClient(client, base, headers)
             project_id = await api.project_id(settings.taiga_project_slug.strip())
             users = await api.project_users(project_id)
+            sev_ids = await api.severities(project_id)
             groups_url = settings.taiga_groups_url.format(release=releasename)
             groups: dict[str, list[str]] = {}
+            severities: dict[str, str] = {}
             try:
                 got = await client.get(groups_url)
                 if got.status_code == 200:
                     groups = parse_groups(got.text)
+                    severities = package_severities(got.text)
                 else:
                     logger.warning("taiga groups fetch %s -> %s", groups_url, got.status_code)
             except Exception:
                 logger.exception("taiga groups fetch failed %s", groups_url)
+
+            def severity_id_for(package: str) -> int | None:
+                name = severity_for_package(package, severities)
+                if not name:
+                    return None
+                return sev_ids.get(name)
             current = {(str(row["package_name"]), str(row["latest_version"])) for row in rows}
             async with async_session_maker() as db:
                 stored = list(
@@ -224,6 +306,11 @@ async def file_outdated_taiga_issues(release_id: int | None, rows: list[dict[str
                     (row.id, row.taiga_issue_id, row.package_name, row.latest_version)
                     for row in stored
                     if (row.package_name, row.latest_version) not in current
+                ]
+                still = [
+                    (row.taiga_issue_id, row.package_name)
+                    for row in stored
+                    if (row.package_name, row.latest_version) in current and row.taiga_issue_id is not None
                 ]
             for row_id, issue_id, package, latest in gone:
                 if issue_id is not None:
@@ -242,10 +329,19 @@ async def file_outdated_taiga_issues(release_id: int | None, rows: list[dict[str
                         delete(ReleaseMonitorTaigaIssue).where(ReleaseMonitorTaigaIssue.id == row_id)
                     )
                     await db.commit()
+            for issue_id, package in still:
+                try:
+                    await api.sync_issue(
+                        int(issue_id),
+                        issue_subject(package, releasename),
+                        severity_id_for(package),
+                    )
+                except Exception:
+                    logger.exception("taiga issue update failed package=%s", package)
             for row in rows:
                 package = str(row["package_name"])
                 latest = str(row["latest_version"])
-                current = str(row["current_version"])
+                current_ver = str(row["current_version"])
                 async with async_session_maker() as db:
                     existing = await db.scalar(
                         select(ReleaseMonitorTaigaIssue.id).where(
@@ -260,9 +356,10 @@ async def file_outdated_taiga_issues(release_id: int | None, rows: list[dict[str
                 try:
                     issue_id = await api.create_issue(
                         project_id,
-                        issue_subject(package),
-                        issue_body(package, current, latest),
+                        issue_subject(package, releasename),
+                        issue_body(package, current_ver, latest),
                         assignees,
+                        severity_id_for(package),
                     )
                 except Exception:
                     logger.exception("taiga issue failed package=%s", package)
