@@ -283,6 +283,10 @@ def create_app() -> FastAPI:
     async def _advisory_detail(advisory_id: int):
         return FileResponse(web_dir / "advisory-custom.html")
 
+    @app.get("/accessibility.html")
+    def _accessibility():
+        return FileResponse(web_dir / "accessibility.html")
+
     @app.get("/release-monitoring")
     async def _release_monitoring():
         return FileResponse(web_dir / "release-monitoring.html")

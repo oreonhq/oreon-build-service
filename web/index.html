@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Oreon Build Service</title>
+  <title>Dashboard - Oreon Build Service</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
-  <link rel="stylesheet" href="/static/style.css?v=29">
+  <link rel="stylesheet" href="/static/style.css?v=34">
 </head>
 <body>
   <header class="header">
@@ -13,19 +13,16 @@
     <nav></nav>
   </header>
   <main class="main">
+    <h1>Dashboard</h1>
     <section class="card" id="dashboard-builds-card">
-      <h2>Recent builds</h2>
-      <p style="color:var(--text-muted); font-size:0.9rem; margin-top:0.25rem;">Latest jobs across all releases and packages.</p>
       <div id="dashboard-builds"></div>
     </section>
     <section class="card" id="dashboard-releases-card">
-      <h2>Releases & workers</h2>
-      <p style="color:var(--text-muted); font-size:0.9rem; margin-top:0.25rem;">Active releases with enrolled workers by architecture.</p>
       <div id="dashboard-releases"></div>
     </section>
   </main>
   <footer class="footer">Oreon Build Service</footer>
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=34"></script>
   <script>
     (function() {
       const api = window.oreonApi || {};
@@ -51,7 +48,7 @@
           }
           if (buildsHost) {
             if (!builds.length) {
-              buildsHost.innerHTML = '<p style="color:var(--text-muted); font-size:0.9rem;">No builds yet.</p>';
+              buildsHost.innerHTML = '<h2>Recent builds</h2><p class="cap-note">No builds yet.</p>';
             } else {
               var rows = builds.slice(0, 10).map(function(b) {
                 var pkg = packages.find(function(p) { return p.id === b.package_id; });
@@ -74,8 +71,8 @@
                   + '<td>' + created + '</td>'
                   + '</tr>';
               }).join('');
-              buildsHost.innerHTML = '<table class="table-compact"><thead><tr>'
-                + '<th>ID</th><th>Package</th><th>Release</th><th>Arch</th><th>Status</th><th>Signing</th><th>Created</th>'
+              buildsHost.innerHTML = '<table class="table-compact"><caption><h2>Recent builds</h2><p class="cap-note">Latest jobs across all releases and packages.</p></caption><thead><tr>'
+                + '<th scope="col">ID</th><th scope="col">Package</th><th scope="col">Release</th><th scope="col">Arch</th><th scope="col">Status</th><th scope="col">Signing</th><th scope="col">Created</th>'
                 + '</tr></thead><tbody>' + rows + '</tbody></table>';
             }
           }
@@ -83,7 +80,7 @@
           var relHost = document.getElementById('dashboard-releases');
           if (relHost) {
             if (!releases.length) {
-              relHost.innerHTML = '<p style="color:var(--text-muted); font-size:0.9rem;">No releases defined.</p>';
+              relHost.innerHTML = '<h2>Releases and workers</h2><p class="cap-note">No releases defined.</p>';
             } else {
               var byRelease = {};
               workers.forEach(function(w) {
@@ -114,8 +111,8 @@
                   + '<td>' + workerSummary + '</td>'
                   + '</tr>';
               }).join('');
-              relHost.innerHTML = '<table class="table-compact"><thead><tr>'
-                + '<th>ID</th><th>Release</th><th>Default channel</th><th>Architectures</th><th>Active</th><th>Workers / arch</th>'
+              relHost.innerHTML = '<table class="table-compact"><caption><h2>Releases and workers</h2><p class="cap-note">Active releases with enrolled workers by architecture.</p></caption><thead><tr>'
+                + '<th scope="col">ID</th><th scope="col">Release</th><th scope="col">Default channel</th><th scope="col">Architectures</th><th scope="col">Active</th><th scope="col">Workers / arch</th>'
                 + '</tr></thead><tbody>' + rows + '</tbody></table>';
             }
           }

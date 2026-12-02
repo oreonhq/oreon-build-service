@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Side Tag - Oreon Build Service</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
-  <link rel="stylesheet" href="/static/style.css?v=29">
+  <link rel="stylesheet" href="/static/style.css?v=33">
   <style>
     .promo-testing { background: #d4edda; color: #155724; }
     .promo-stable { background: #cce5ff; color: #004085; }
@@ -62,7 +62,7 @@
           <div class="form-group">
             <label>Package</label>
             <div id="package-search-select" class="search-select">
-              <button type="button" class="search-select-trigger" id="package-trigger">Select package...</button>
+              <button type="button" class="search-select-trigger" id="package-trigger" aria-expanded="false" aria-haspopup="listbox" aria-controls="package-panel">Select package...</button>
               <div class="search-select-panel" id="package-panel">
                 <input type="text" class="search-select-search" id="package-search" placeholder="Search packages...">
                 <div class="search-select-list" id="package-list"></div>
@@ -72,7 +72,7 @@
           <div class="form-group">
             <label>Release</label>
             <div id="release-search-select" class="search-select">
-              <button type="button" class="search-select-trigger" id="release-trigger">Select release...</button>
+              <button type="button" class="search-select-trigger" id="release-trigger" aria-expanded="false" aria-haspopup="listbox" aria-controls="release-panel">Select release...</button>
               <div class="search-select-panel" id="release-panel">
                 <input type="text" class="search-select-search" id="release-search" placeholder="Search releases...">
                 <div class="search-select-list" id="release-list"></div>
@@ -120,7 +120,7 @@
           <div class="form-group">
             <label>Release</label>
             <div id="release-new-select" class="search-select">
-              <button type="button" class="search-select-trigger" id="release-new-trigger">Select release...</button>
+              <button type="button" class="search-select-trigger" id="release-new-trigger" aria-expanded="false" aria-haspopup="listbox" aria-controls="release-new-panel">Select release...</button>
               <div class="search-select-panel" id="release-new-panel">
                 <input type="text" class="search-select-search" id="release-new-search" placeholder="Search releases...">
                 <div class="search-select-list" id="release-new-list"></div>
@@ -178,7 +178,7 @@
       </table>
     </section>
   </main>
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=34"></script>
   <script>
     (function() {
       const api = window.oreonApi;

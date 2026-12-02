@@ -616,6 +616,9 @@ def create_app() -> FastAPI:
         @app.get("/security-finding.html")
         def _security_finding():
             return _html(web_dir / "security-finding.html")
+        @app.get("/accessibility.html")
+        def _accessibility():
+            return _html(web_dir / "accessibility.html")
 
         @app.get("/chains.html")
         def _chains_removed():

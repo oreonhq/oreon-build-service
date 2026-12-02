@@ -191,6 +191,28 @@ window.oreonBindTableSelection = function(tbody, opts) {
     }
   }
 
+  function nameRowChecks() {
+    tbody.querySelectorAll(rowSel).forEach(function(cb) {
+      if (cb.getAttribute('aria-label') || (cb.labels && cb.labels.length)) return;
+      var id = cb.getAttribute('data-id') || '';
+      var tr = cb.closest('tr');
+      var text = '';
+      if (tr) {
+        var cells = tr.querySelectorAll('td');
+        for (var i = 0; i < cells.length; i++) {
+          if (cells[i].contains(cb)) continue;
+          text = (cells[i].textContent || '').replace(/\s+/g, ' ').trim();
+          if (text) break;
+        }
+      }
+      cb.setAttribute('aria-label', text ? ('Select ' + text) : ('Select row ' + id));
+    });
+  }
+  nameRowChecks();
+  if (window.MutationObserver) {
+    var rowObserver = new MutationObserver(nameRowChecks);
+    rowObserver.observe(tbody, { childList: true, subtree: true });
+  }
   tbody.addEventListener('change', function(e) {
     if (e.target && e.target.matches && e.target.matches(rowSel)) refresh();
   });
@@ -235,7 +257,7 @@ window.oreonUI = (function() {
     if (document.getElementById('global-confirm-modal')) return;
     const wrapper = document.createElement('div');
     wrapper.innerHTML = ''
-      + '<div id="global-confirm-modal" class="modal">'
+      + '<div id="global-confirm-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">'
       + '  <div class="modal-content">'
       + '    <h3 id="confirm-title">Confirm</h3>'
       + '    <p id="confirm-message" style="margin:0 0 1rem;"></p>'
@@ -245,12 +267,12 @@ window.oreonUI = (function() {
       + '    </div>'
       + '  </div>'
       + '</div>'
-      + '<div id="password-modal" class="modal">'
+      + '<div id="password-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="password-title">'
       + '  <div class="modal-content">'
-      + '    <h3>Change password</h3>'
-      + '    <div class="form-group"><label>Current password</label><input type="password" id="pw-current" autocomplete="current-password"></div>'
-      + '    <div class="form-group"><label>New password</label><input type="password" id="pw-new" autocomplete="new-password"></div>'
-      + '    <div class="form-group"><label>Confirm new password</label><input type="password" id="pw-confirm" autocomplete="new-password"></div>'
+      + '    <h3 id="password-title">Change password</h3>'
+      + '    <div class="form-group"><label for="pw-current">Current password</label><input type="password" id="pw-current" autocomplete="current-password"></div>'
+      + '    <div class="form-group"><label for="pw-new">New password</label><input type="password" id="pw-new" autocomplete="new-password"></div>'
+      + '    <div class="form-group"><label for="pw-confirm">Confirm new password</label><input type="password" id="pw-confirm" autocomplete="new-password"></div>'
       + '    <p id="pw-note" style="color:var(--text-muted);min-height:1.2em;"></p>'
       + '    <div class="modal-actions" style="justify-content:flex-end;">'
       + '      <button type="button" class="btn" id="pw-cancel-btn">Cancel</button>'
@@ -258,12 +280,12 @@ window.oreonUI = (function() {
       + '    </div>'
       + '  </div>'
       + '</div>'
-      + '<div id="login-modal" class="modal">'
+      + '<div id="login-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="login-title">'
       + '  <div class="modal-content">'
-      + '    <h3>Login</h3>'
+      + '    <h3 id="login-title">Login</h3>'
       + '    <form id="login-form" autocomplete="on" onsubmit="return false;">'
-      + '    <div class="form-group"><label>Username</label><input type="text" id="login-username" name="username" autocomplete="username"></div>'
-      + '    <div class="form-group"><label>Password</label><input type="password" id="login-password" name="password" autocomplete="current-password"></div>'
+      + '    <div class="form-group"><label for="login-username">Username</label><input type="text" id="login-username" name="username" autocomplete="username"></div>'
+      + '    <div class="form-group"><label for="login-password">Password</label><input type="password" id="login-password" name="password" autocomplete="current-password"></div>'
       + '    </form>'
       + '    <div class="modal-actions" style="justify-content:flex-end;">'
       + '      <button type="button" class="btn" id="login-cancel-btn">Cancel</button>'
@@ -399,7 +421,7 @@ function oreonInitNavbar() {
   var qAttr = searchQ.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   parts.push(
     '<form class="navbar-search" action="/search.html" method="get">' +
-    '<input type="search" name="q" id="nav-search-q" placeholder="Search" value="' + qAttr + '" autocomplete="off">' +
+    '<input type="search" name="q" id="nav-search-q" placeholder="Search" aria-label="Search" value="' + qAttr + '" autocomplete="off">' +
     '<button type="submit" class="btn">Go</button></form>'
   );
   parts.push(
@@ -436,34 +458,34 @@ window.oreonPrefillUrlSearch = function(inputId, paramNames) {
 
 function oreonStatusIcon(status) {
   var s = String(status || 'pending').toLowerCase();
-  var color = '#38bdf8';
+  var color = '#075985';
   var label = s;
   var body = '<circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2.2"/>';
   var spin = '';
   if (s === 'success' || s === 'ok' || s === 'signed' || s === 'idle' || s === 'complete' || s === 'closed') {
-    color = '#22c55e';
+    color = '#0e5c30';
     body = '<path d="M5 12.5 9.2 16.5 19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>';
   } else if (s === 'skipped') {
-    color = '#2dd4bf';
+    color = '#0f5f56';
     body = '<path d="M7 6v12l6-6 6 6V6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>';
   } else if (s === 'failed') {
-    color = '#ff3b30';
+    color = '#9f1d14';
     body = '<path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>';
   } else if (s === 'cancelled' || s === 'canceled') {
-    color = '#ff9f0a';
+    color = '#9a3412';
     body = '<circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8.2 8.2 15.8 15.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
   } else if (s === 'running' || s === 'building' || s === 'busy') {
-    color = '#3b82f6';
+    color = '#1e40af';
     spin = ' st-spin';
     body = '<path d="M12 4.5a7.5 7.5 0 1 1-6.4 3.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>';
   } else if (s === 'queued' || s === 'waiting_settle' || s === 'waiting') {
-    color = '#f5b400';
+    color = '#6b4e00';
     body = '<circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
   } else if (s === 'blocked' || s === 'quarantined') {
-    color = '#f5b400';
+    color = '#6b4e00';
     body = '<rect x="7" y="11" width="10" height="7.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 11V8.5a3 3 0 0 1 6 0V11" fill="none" stroke="currentColor" stroke-width="2"/>';
   } else if (s === 'pending' || s === 'free' || s === 'open') {
-    color = '#38bdf8';
+    color = '#075985';
     body = '<circle cx="12" cy="12" r="6.2" fill="none" stroke="currentColor" stroke-width="2.2"/>';
   }
   var safe = label.replace(/_/g, ' ');
@@ -479,16 +501,16 @@ function oreonSigningKeyHtml(signingStatus) {
   if (ss === 'uploading') {
     ss = 'running';
   }
-  var c = '#38bdf8';
+  var c = '#075985';
   var label = 'Pending';
   if (ss === 'running') {
-    c = '#3b82f6';
+    c = '#1e40af';
     label = 'Running';
   } else if (ss === 'signed') {
-    c = '#22c55e';
+    c = '#0e5c30';
     label = 'Complete';
   } else if (ss === 'failed') {
-    c = '#ef4444';
+    c = '#9f1d14';
     label = 'Failed';
   }
   function esc(s) {
@@ -609,15 +631,242 @@ function oreonBindAuthButtons() {
   }
 }
 
+var oreonFieldSeq = 0;
+function oreonWireLabels(root) {
+  (root || document).querySelectorAll('label').forEach(function(label) {
+    if (label.getAttribute('for') || label.querySelector('input, select, textarea, button')) return;
+    var next = label.nextElementSibling;
+    if (!next) return;
+    var field = null;
+    if (next.matches && next.matches('input, select, textarea')) field = next;
+    else if (next.matches && next.matches('.search-select')) field = next.querySelector('.search-select-trigger, button, input, select, textarea');
+    else if (next.matches && next.matches('div')) {
+      var many = next.querySelectorAll('input, select, textarea');
+      if (many.length > 1) {
+        if (!label.id) { oreonFieldSeq += 1; label.id = 'field-label-' + oreonFieldSeq; }
+        next.setAttribute('role', 'group');
+        next.setAttribute('aria-labelledby', label.id);
+        return;
+      }
+      if (many.length === 1) field = many[0];
+    }
+    if (!field) return;
+    if (!field.id) { oreonFieldSeq += 1; field.id = 'field-' + oreonFieldSeq; }
+    label.setAttribute('for', field.id);
+  });
+  document.querySelectorAll('select').forEach(function(sel) {
+    var named = sel.getAttribute('aria-label') || sel.getAttribute('title') || (sel.labels && sel.labels.length);
+    if (named) return;
+    if (sel.classList.contains('page-size')) sel.setAttribute('aria-label', 'Items per page');
+    else if (sel.id === 'release-filter') sel.setAttribute('aria-label', 'Release');
+  });
+  document.querySelectorAll('.search-select').forEach(function(box) {
+    var trigger = box.querySelector('.search-select-trigger');
+    var panel = box.querySelector('.search-select-panel');
+    var list = box.querySelector('.search-select-list');
+    var search = box.querySelector('.search-select-search');
+    if (trigger) {
+      trigger.setAttribute('aria-haspopup', 'listbox');
+      trigger.setAttribute('aria-expanded', box.classList.contains('open') ? 'true' : 'false');
+      if (panel) {
+        if (!panel.id) panel.id = trigger.id ? trigger.id + '-panel' : '';
+        if (panel.id) trigger.setAttribute('aria-controls', panel.id);
+      }
+    }
+    if (list) {
+      if (!list.getAttribute('role')) list.setAttribute('role', 'listbox');
+      if (!list.getAttribute('aria-label') && !list.getAttribute('aria-labelledby')) {
+        var groupLabel = box.closest('.form-group') && box.closest('.form-group').querySelector('label');
+        if (groupLabel && (groupLabel.textContent || '').trim()) {
+          if (!groupLabel.id) { oreonFieldSeq += 1; groupLabel.id = 'field-label-' + oreonFieldSeq; }
+          list.setAttribute('aria-labelledby', groupLabel.id);
+        } else if (trigger && (trigger.textContent || '').trim()) {
+          list.setAttribute('aria-label', trigger.textContent.trim());
+        }
+      }
+    }
+    if (search && !search.getAttribute('aria-label')) search.setAttribute('aria-label', search.getAttribute('placeholder') || 'Search');
+    box.querySelectorAll('.search-select-option[data-id]').forEach(oreonArmOption);
+  });
+  document.querySelectorAll('button[title]').forEach(function(btn) {
+    if (btn.getAttribute('aria-label')) return;
+    var text = (btn.textContent || '').replace(/\s+/g, '');
+    if (text && text.length <= 2) btn.setAttribute('aria-label', btn.getAttribute('title'));
+  });
+}
+function oreonArmOption(opt) {
+  if (!opt || opt.dataset.kb === '1') return;
+  opt.dataset.kb = '1';
+  opt.setAttribute('role', 'option');
+  opt.tabIndex = 0;
+  opt.addEventListener('keydown', function(e) {
+    var items = [];
+    if (opt.parentElement) {
+      items = Array.prototype.filter.call(opt.parentElement.children, function(n) {
+        return n.classList && n.classList.contains('search-select-option') && n.getAttribute('data-id');
+      });
+    }
+    var i = items.indexOf(opt);
+    if (e.key === 'ArrowDown' && items[i + 1]) { e.preventDefault(); items[i + 1].focus(); }
+    else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (items[i - 1]) items[i - 1].focus();
+      else {
+        var search = opt.closest('.search-select') && opt.closest('.search-select').querySelector('.search-select-search');
+        if (search) search.focus();
+      }
+    } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opt.click(); }
+  });
+}
+function oreonA11yChrome() {
+  var main = document.querySelector('main');
+  if (main && !main.id) main.id = 'main';
+  if (main && !main.hasAttribute('tabindex')) main.tabIndex = -1;
+  if (main && !document.querySelector('.skip-link')) {
+    var skip = document.createElement('a');
+    skip.className = 'skip-link';
+    skip.href = '#' + main.id;
+    skip.textContent = 'Skip to main content';
+    document.body.insertBefore(skip, document.body.firstChild);
+  }
+  var footer = document.querySelector('footer');
+  if (!footer) {
+    footer = document.createElement('footer');
+    footer.className = 'footer';
+    document.body.appendChild(footer);
+  }
+  if (!footer.querySelector('a[href="/accessibility.html"]')) {
+    if ((footer.textContent || '').trim()) footer.appendChild(document.createTextNode(' '));
+    var link = document.createElement('a');
+    link.href = '/accessibility.html';
+    link.textContent = 'Accessibility';
+    footer.appendChild(link);
+  }
+  if (!document.getElementById('motion-pause')) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'motion-pause';
+    btn.className = 'btn';
+    if (window.localStorage && localStorage.getItem('oreon-motion-paused') === '1') document.body.classList.add('motion-paused');
+    function syncMotion() {
+      var paused = document.body.classList.contains('motion-paused');
+      btn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+      btn.textContent = paused ? 'Motion paused' : 'Pause motion';
+    }
+    btn.addEventListener('click', function() {
+      document.body.classList.toggle('motion-paused');
+      if (window.localStorage) localStorage.setItem('oreon-motion-paused', document.body.classList.contains('motion-paused') ? '1' : '0');
+      syncMotion();
+    });
+    footer.appendChild(btn);
+    syncMotion();
+  }
+  oreonWireLabels(document);
+}
+var oreonDialogReturn = null;
+function oreonDialogNodes(modal) {
+  return Array.prototype.filter.call(modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'), function(el) {
+    return !el.closest('[hidden]') && el.offsetParent !== null;
+  });
+}
+function oreonDialogOpened(modal) {
+  if (!modal || modal.dataset.oreonOpen === '1') return;
+  modal.dataset.oreonOpen = '1';
+  if (!modal.getAttribute('role')) modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  var heading = modal.querySelector('h1, h2, h3, h4');
+  if (heading && !modal.getAttribute('aria-label')) {
+    if (!heading.id) heading.id = (modal.id || 'dialog') + '-heading';
+    if (!modal.getAttribute('aria-labelledby')) modal.setAttribute('aria-labelledby', heading.id);
+  }
+  oreonWireLabels(modal);
+  var nodes = oreonDialogNodes(modal);
+  if (nodes.length && !modal.contains(document.activeElement)) nodes[0].focus();
+}
+function oreonDialogClosed(modal) {
+  if (!modal || modal.dataset.oreonOpen !== '1') return;
+  modal.dataset.oreonOpen = '0';
+  var back = oreonDialogReturn;
+  oreonDialogReturn = null;
+  if (back && typeof back.focus === 'function' && document.contains(back) && !modal.contains(back)) back.focus();
+}
+function oreonWatchDialogs() {
+  if (!window.MutationObserver || !document.body) return;
+  var observer = new MutationObserver(function(records) {
+    records.forEach(function(rec) {
+      if (rec.type === 'attributes' && rec.attributeName === 'class') {
+        var el = rec.target;
+        var dialog = el.classList && (el.classList.contains('modal') || el.id === 'edit-modal-overlay');
+        if (dialog) {
+          if (el.classList.contains('open')) oreonDialogOpened(el);
+          else oreonDialogClosed(el);
+        }
+      }
+      if (rec.type === 'childList') {
+        rec.addedNodes.forEach(function(node) {
+          if (!node.querySelectorAll) return;
+          if (node.matches && node.matches('.search-select-option[data-id]')) oreonArmOption(node);
+          node.querySelectorAll('.search-select-option[data-id]').forEach(oreonArmOption);
+          oreonWireLabels(node.nodeType === 1 ? node : document);
+        });
+      }
+    });
+  });
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('focusin', function(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.modal.open, #edit-modal-overlay.open')) return;
+    oreonDialogReturn = t;
+  });
+  document.addEventListener('keydown', function(e) {
+    var menu = document.querySelector('.search-select.open');
+    if (e.key === 'Escape' && menu) {
+      e.preventDefault();
+      e.stopPropagation();
+      menu.classList.remove('open');
+      var trigger = menu.querySelector('.search-select-trigger');
+      if (trigger) {
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.focus();
+      }
+      return;
+    }
+    var modal = document.querySelector('.modal.open, #edit-modal-overlay.open');
+    if (!modal) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      var cancel = modal.querySelector('[id$="cancel-btn"], [id$="-cancel"], #btn-edit-cancel');
+      if (cancel) cancel.click();
+      else modal.classList.remove('open');
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    var nodes = oreonDialogNodes(modal);
+    if (!nodes.length) { e.preventDefault(); return; }
+    var first = nodes[0];
+    var last = nodes[nodes.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }, true);
+  document.addEventListener('click', function() {
+    setTimeout(function() { oreonWireLabels(document); }, 0);
+  });
+}
+
 document.addEventListener('DOMContentLoaded', function() {
+  oreonA11yChrome();
+  oreonWatchDialogs();
   oreonInitNavbar();
   oreonLoadStoredAuth(window.oreonApi);
   updateAuthUI();
   oreonBindAuthButtons();
+  oreonWireLabels(document);
   window.addEventListener('auth-change', function() {
     oreonLoadStoredAuth(window.oreonApi);
     oreonInitNavbar();
     updateAuthUI();
     oreonBindAuthButtons();
+    oreonWireLabels(document);
   });
 });
