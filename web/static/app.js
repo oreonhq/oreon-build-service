@@ -463,26 +463,26 @@ function oreonStatusIcon(status) {
   var body = '<circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2.2"/>';
   var spin = '';
   if (s === 'success' || s === 'ok' || s === 'signed' || s === 'idle' || s === 'complete' || s === 'closed') {
-    color = '#0e5c30';
+    color = '#15803d';
     body = '<path d="M5 12.5 9.2 16.5 19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>';
   } else if (s === 'skipped') {
-    color = '#0f5f56';
+    color = '#0f766e';
     body = '<path d="M7 6v12l6-6 6 6V6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>';
   } else if (s === 'failed') {
-    color = '#9f1d14';
+    color = '#dc2626';
     body = '<path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>';
   } else if (s === 'cancelled' || s === 'canceled') {
-    color = '#9a3412';
+    color = '#b54708';
     body = '<circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8.2 8.2 15.8 15.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
   } else if (s === 'running' || s === 'building' || s === 'busy') {
-    color = '#1e40af';
+    color = '#2563eb';
     spin = ' st-spin';
     body = '<path d="M12 4.5a7.5 7.5 0 1 1-6.4 3.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>';
   } else if (s === 'queued' || s === 'waiting_settle' || s === 'waiting') {
-    color = '#6b4e00';
+    color = '#c2410c';
     body = '<circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
   } else if (s === 'blocked' || s === 'quarantined') {
-    color = '#6b4e00';
+    color = '#c2410c';
     body = '<rect x="7" y="11" width="10" height="7.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 11V8.5a3 3 0 0 1 6 0V11" fill="none" stroke="currentColor" stroke-width="2"/>';
   } else if (s === 'pending' || s === 'free' || s === 'open') {
     color = '#075985';
@@ -504,13 +504,13 @@ function oreonSigningKeyHtml(signingStatus) {
   var c = '#075985';
   var label = 'Pending';
   if (ss === 'running') {
-    c = '#1e40af';
+    c = '#2563eb';
     label = 'Running';
   } else if (ss === 'signed') {
-    c = '#0e5c30';
+    c = '#15803d';
     label = 'Complete';
   } else if (ss === 'failed') {
-    c = '#9f1d14';
+    c = '#dc2626';
     label = 'Failed';
   }
   function esc(s) {

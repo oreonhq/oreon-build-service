@@ -8,11 +8,11 @@ html, body {
   --surface: #fff;
   --border: #d5dbe3;
   --text: #1c2430;
-  --text-muted: #3e4c5e;
+  --text-muted: #5c6b7c;
   --accent: #1f4e79;
-  --danger: #9f1d14;
-  --warn: #6b4e00;
-  --ok: #0e5c30;
+  --danger: #dc2626;
+  --warn: #c2410c;
+  --ok: #15803d;
   --font: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
   --mono: ui-monospace, 'IBM Plex Mono', monospace;
 }
@@ -197,10 +197,10 @@ tr:hover td { background: rgba(0,0,0,0.04); }
 .modal-content h3 { margin: 0 0 1rem; }
 .modal-actions { margin-top: 1rem; display: flex; gap: 0.5rem; }
 .badge { display: inline-block; padding: 0.15rem 0.4rem; border-radius: 10px; font-size: 0.875rem; }
-.badge.success, .badge.idle { background: #0e5c30; color: #fff; }
-.badge.failed { background: #9f1d14; color: #fff; }
+.badge.success, .badge.idle { background: #15803d; color: #fff; }
+.badge.failed { background: #dc2626; color: #fff; }
 .badge.pending { background: #38bdf8; color: #04283d; }
-.badge.running, .badge.busy { background: #1e40af; color: #fff; }
+.badge.running, .badge.busy { background: #2563eb; color: #fff; }
 .badge.quarantined { background: #f5b400; color: #1c2430; }
 .st-ico { display: inline-flex; align-items: center; gap: 0.3rem; vertical-align: middle; line-height: 1; white-space: nowrap; }
 .st-ico svg, .st-ico i { width: 1rem; height: 1rem; display: block; flex: 0 0 auto; }
@@ -416,7 +416,7 @@ tr:hover td { background: rgba(0,0,0,0.04); }
 .errata-table th.errata-col-status { text-align: center; width: 8.5rem; }
 .errata-table td { padding: 0.5rem 0.65rem; border: none; vertical-align: middle; }
 .errata-table tbody tr:hover { background: #f4f7f8; }
-.errata-table .badge.pending { background: #9f1d14; color: #fff; }
+.errata-table .badge.pending { background: #dc2626; color: #fff; }
 .errata-table .errata-title { color: var(--text); }
 .ver-old { color: var(--danger); font-family: var(--mono); }
 .ver-new { color: var(--ok); font-weight: 600; font-family: var(--mono); }
@@ -479,7 +479,7 @@ html { scroll-padding-top: 4.5rem; }
 button, .btn { min-height: 24px; min-width: 24px; }
 .footer a { color: var(--text); text-decoration: underline; text-underline-offset: 0.15em; }
 .main a:not(.btn):not(.wd-subnav a) { text-decoration: underline; text-underline-offset: 0.12em; }
-input::placeholder, textarea::placeholder { color: #3e4c5e; opacity: 1; }
+input::placeholder, textarea::placeholder { color: #5c6b7c; opacity: 1; }
 .footer { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
 #motion-pause { margin-left: auto; font-size: 0.875rem; padding: 0.2rem 0.55rem; }
 .table-compact caption {
