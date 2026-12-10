@@ -15,6 +15,7 @@ import re
 import platform
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import traceback
@@ -1593,6 +1594,15 @@ def _drain_subprocess_pipe(pipe, parts: list[str], live_out: MockLiveOutput | No
         except OSError:
             pass
 
+def _kill_process_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
 def _run_with_abort(
     cmd: list[str],
     timeout_s: int,
@@ -1612,6 +1622,7 @@ def _run_with_abort(
             text=True,
             cwd=cwd,
             env=env,
+            start_new_session=True,
         )
     except FileNotFoundError:
         return 127, f"Command not found: {cmd[0]}"
@@ -1632,10 +1643,7 @@ def _run_with_abort(
     start = time.monotonic()
     while True:
         if abort_event is not None and abort_event.is_set():
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            _kill_process_group(proc)
             try:
                 proc.wait(timeout=60)
             except Exception:
@@ -1652,10 +1660,7 @@ def _run_with_abort(
             return ret, "".join(stdout_parts) + "".join(stderr_parts)
 
         if time.monotonic() - start > timeout_s:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            _kill_process_group(proc)
             try:
                 proc.wait(timeout=30)
             except Exception:
@@ -2595,6 +2600,52 @@ def _clear_inflight_attempt_external(attempt_id: int) -> None:
         except OSError:
             pass
 
+_MOCKY_PROC_TOKENS = ("mock", "rpmbuild", "dnf", "yum", "rpm")
+
+def _attempt_has_live_mock_processes(attempt_id: int) -> bool:
+    marker = f"oreon-{attempt_id}"
+    my_pid = os.getpid()
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return False
+    for name in names:
+        if not name.isdigit():
+            continue
+        if int(name) == my_pid:
+            continue
+        try:
+            with open(f"/proc/{name}/cmdline", "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        parts = [p.decode("utf-8", "replace") for p in raw.split(b"\0") if p]
+        if not parts:
+            continue
+        joined = " ".join(parts)
+        if marker not in joined:
+            continue
+        if any(tok in joined for tok in _MOCKY_PROC_TOKENS):
+            return True
+    return False
+
+def _attempt_is_live_on_host(attempt_id: int) -> bool:
+    with _inflight_attempt_lock:
+        if attempt_id in _inflight_attempt_ids:
+            return True
+    if any(mp.exists() for mp in _inflight_marker_paths(attempt_id)):
+        return True
+    return _attempt_has_live_mock_processes(attempt_id)
+
+def _wait_for_attempt_mock_exit(attempt_id: int, timeout_s: float) -> bool:
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    while True:
+        if not _attempt_has_live_mock_processes(attempt_id):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(1.0)
+
 def _mock_scrub_unique_chroot(mock_config: str, mock_unique_ext: str, attempt_id: int | None = None) -> None:
     if not mock_config or not mock_unique_ext:
         return
@@ -2680,6 +2731,15 @@ def _rm_rf_worker_tempdirs_for_attempt(attempt_id: int, tmp_parent: str | None) 
     if removed:
         logger.info("Removed %d worker temp dir(s) with prefix %r for attempt %s", removed, name_prefix, attempt_id)
 
+def _cleanup_job_disk_quiesce_timeout_sec() -> float:
+    raw = (os.environ.get("OREON_WORKER_CLEANUP_QUIESCE_TIMEOUT_SEC") or "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return 120.0
+
 def _cleanup_job_disk(attempt_id: int, mock_config: str, mock_unique_ext: str, work_tmpdir: str | None) -> None:
     tmp_parent = _worker_temp_parent_dir()
     if work_tmpdir:
@@ -2690,6 +2750,11 @@ def _cleanup_job_disk(attempt_id: int, mock_config: str, mock_unique_ext: str, w
     with _inflight_attempt_lock:
         if work_tmpdir:
             _active_work_tmpdir_paths.discard(work_tmpdir)
+    if not _wait_for_attempt_mock_exit(attempt_id, _cleanup_job_disk_quiesce_timeout_sec()):
+        logger.warning(
+            "Mock processes for attempt %s still alive after quiesce wait; scrubbing their chroot anyway",
+            attempt_id,
+        )
     _mock_scrub_unique_chroot(mock_config, mock_unique_ext, attempt_id)
     _rm_rf_var_lib_mock_for_attempt(attempt_id)
     _rm_rf_mock_cache_topdir_for_attempt(attempt_id)
@@ -2746,9 +2811,8 @@ def _prune_stale_oreon_worker_tempdirs() -> None:
                     p_str = str(p)
                 if p_str in active_paths or str(p) in active_paths:
                     continue
-                if aid is not None:
-                    if any(mp.exists() for mp in _inflight_marker_paths(aid)):
-                        continue
+                if aid is not None and _attempt_is_live_on_host(aid):
+                    continue
                 if (p / ".oreon-active").exists():
                     continue
                 try:
@@ -2764,9 +2828,6 @@ def _prune_stale_var_lib_mock_dirs() -> None:
     age = int(os.environ.get("OREON_WORKER_PRUNE_MOCK_CHROOT_AGE_SEC", "3600"))
     if age <= 0:
         return
-
-    with _inflight_attempt_lock:
-        inflight_ids = set(_inflight_attempt_ids)
 
     now = time.time()
 
@@ -2789,7 +2850,7 @@ def _prune_stale_var_lib_mock_dirs() -> None:
                     attempt_id = int(m.group(2))
                 except ValueError:
                     continue
-                if attempt_id in inflight_ids:
+                if _attempt_is_live_on_host(attempt_id):
                     continue
                 try:
                     if now - p.stat().st_mtime < age:
@@ -2820,7 +2881,7 @@ def _prune_stale_var_lib_mock_dirs() -> None:
                     attempt_id = int(p.name[len("oreon-"):])
                 except ValueError:
                     continue
-                if attempt_id in inflight_ids:
+                if _attempt_is_live_on_host(attempt_id):
                     continue
                 try:
                     if now - p.stat().st_mtime < age:
@@ -2834,6 +2895,15 @@ def _prune_stale_var_lib_mock_dirs() -> None:
 
 def _process_job(controller_url: str, worker_headers: dict[str, str], job: dict) -> None:
     if job.get("job_kind") == "iso":
+        iso_id = job.get("iso_build_id")
+        try:
+            iso_aid = int(iso_id) if iso_id is not None else None
+        except (TypeError, ValueError):
+            iso_aid = None
+        if iso_aid is not None:
+            _mark_inflight_attempt_external(iso_aid)
+            with _inflight_attempt_lock:
+                _inflight_attempt_ids.add(iso_aid)
         try:
             from oreon_build.worker.iso_job import run_iso_job
 
@@ -2855,6 +2925,11 @@ def _process_job(controller_url: str, worker_headers: dict[str, str], job: dict)
                     )
                 except Exception:
                     logger.exception("Failed to report ISO crash")
+        finally:
+            if iso_aid is not None:
+                with _inflight_attempt_lock:
+                    _inflight_attempt_ids.discard(iso_aid)
+                _clear_inflight_attempt_external(iso_aid)
         return
     done_event = threading.Event()
     abort_event = threading.Event()

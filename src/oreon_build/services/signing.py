@@ -266,6 +266,11 @@ _pesign_one() {
     args+=( -t "$PESIGN_TOKEN" )
   fi
   pesign "${args[@]}"
+  if ! pesign -i "$tmp" -S 2>&1 | grep -qi 'signed data'; then
+    rm -f "$tmp"
+    echo "pesign produced no usable signature for $f" >&2
+    exit 1
+  fi
   mv -f "$tmp" "$f"
 }
 while IFS= read -r -d '' f; do
@@ -294,9 +299,7 @@ def pesign_rpm_if_configured(rpm_path: Path, settings: Optional[PesignConfig] = 
         if not shutil.which(bin_name):
             msg = f"{bin_name} not found on PATH; cannot pesign RPM payload"
             logger.error(msg)
-            if s.pesign_strict:
-                raise PesignRepackError(msg) from None
-            return False
+            raise PesignRepackError(msg) from None
 
     tmp_root = tempfile.mkdtemp(
         prefix="oreon-pesign-", dir=os.environ.get("OREON_RPM_TMPDIR") or "/var/tmp"
@@ -426,9 +429,7 @@ def pesign_rpm_if_configured(rpm_path: Path, settings: Optional[PesignConfig] = 
                     stderr[-2000:],
                     stdout[-2000:],
                 )
-            if s.pesign_strict or cross_aarch64:
-                raise PesignRepackError(msg) from None
-            return False
+            raise PesignRepackError(msg) from None
 
         # rpmrebuild normally places target-specific packages in an arch
         # subdirectory (for example out/x86_64/), not directly in out/.
@@ -436,15 +437,22 @@ def pesign_rpm_if_configured(rpm_path: Path, settings: Optional[PesignConfig] = 
         if not built:
             msg = f"rpmrebuild produced no .rpm in {out_dir} for {rpm_path.name}"
             logger.error(msg)
-            if s.pesign_strict:
-                raise PesignRepackError(msg) from None
-            return False
+            raise PesignRepackError(msg) from None
         if len(built) > 1:
             logger.warning(
                 "Multiple RPMs in rpmrebuild output dir; using newest: %s",
                 built[0].name,
             )
-        shutil.copyfile(built[0], rpm_path)
+        tmp_signed = rpm_path.parent / (rpm_path.name + ".pesign-signed")
+        try:
+            shutil.copyfile(built[0], tmp_signed)
+            os.replace(tmp_signed, rpm_path)
+        except OSError:
+            try:
+                tmp_signed.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         logger.info(
             "pesign payload signing (rpmrebuild) completed for %s (cert=%s)",
             rpm_path.name,
@@ -456,9 +464,7 @@ def pesign_rpm_if_configured(rpm_path: Path, settings: Optional[PesignConfig] = 
     except OSError as exc:
         msg = f"pesign RPM repack I/O error for {rpm_path.name}: {exc}"
         logger.exception(msg)
-        if s.pesign_strict:
-            raise PesignRepackError(msg) from exc
-        return False
+        raise PesignRepackError(msg) from exc
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -490,6 +496,38 @@ def _gpg_sign_extra_args(pass_path: Optional[str], buildtime: Optional[int]) -> 
         extra += f" --pinentry-mode loopback --passphrase-file {shlex.quote(pass_path)}"
     return extra
 
+
+def _rpm_signature_verify_ok(rpm_path: Path, key_id: str, env: dict) -> bool:
+    try:
+        result = subprocess.run(
+            ["rpm", "-K", str(rpm_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        logger.error("rpm -K verification could not run for %s: %s", rpm_path.name, e)
+        return False
+    out = (result.stdout or "") + (result.stderr or "")
+    if result.returncode != 0:
+        logger.error(
+            "rpm -K FAILED after signing %s (exit %d): %s",
+            rpm_path.name,
+            result.returncode,
+            out.strip() or "(no output)",
+        )
+        return False
+    kid_tail = key_id.lower()[-8:]
+    if kid_tail and kid_tail not in out.lower():
+        logger.error(
+            "rpm -K for %s did not report key ID %s: %s",
+            rpm_path.name,
+            key_id,
+            out.strip(),
+        )
+        return False
+    return True
 
 def sign_rpm(rpm_path: Path, key_id: Optional[str] = None) -> bool:
     settings = get_settings()
@@ -532,6 +570,8 @@ def sign_rpm(rpm_path: Path, key_id: Optional[str] = None) -> bool:
                 rpm_path.name,
                 err or "(no output)",
             )
+            return False
+        if not _rpm_signature_verify_ok(rpm_path, kid, env):
             return False
         return True
     except FileNotFoundError as e:
