@@ -288,6 +288,8 @@ def pesign_rpm_if_configured(rpm_path: Path, settings: Optional[PesignConfig] = 
     parts = meta.split("\n", 1)
     pkg_name = parts[0].strip()
     pkg_arch = _norm_arch((parts[1].strip() if len(parts) > 1 else "") or "noarch")
+    if pkg_arch == "noarch":
+        return False
     cert_nick = resolve_pesign_nickname(pkg_name, pkg_arch, s)
     if not cert_nick:
         return False
@@ -488,6 +490,44 @@ def _rpm_buildtime(rpm_path: Path) -> Optional[int]:
     return built
 
 
+_key_created_cache: dict[str, int] = {}
+
+
+def _signing_key_created(key_id: str, env: dict) -> Optional[int]:
+    kid = (key_id or "").strip().lower()
+    if not kid:
+        return None
+    cached = _key_created_cache.get(kid)
+    if cached:
+        return cached
+    result = subprocess.run(
+        ["gpg", "--batch", "--with-colons", "--list-keys", key_id],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    if result.returncode != 0:
+        return None
+    for line in (result.stdout or "").splitlines():
+        if not line.startswith("pub:"):
+            continue
+        parts = line.split(":")
+        if len(parts) > 6 and parts[5].isdigit():
+            created = int(parts[5])
+            _key_created_cache[kid] = created
+            return created
+    return None
+
+
+def _signature_clock(buildtime: Optional[int], key_created: Optional[int]) -> Optional[int]:
+    if not buildtime:
+        return None
+    if key_created and buildtime < key_created:
+        return key_created
+    return buildtime
+
+
 def _gpg_sign_extra_args(pass_path: Optional[str], buildtime: Optional[int]) -> str:
     extra = "--batch --no-tty"
     if buildtime:
@@ -497,77 +537,88 @@ def _gpg_sign_extra_args(pass_path: Optional[str], buildtime: Optional[int]) -> 
     return extra
 
 
-def _rpm_has_gpg_signature_header(rpm_path: Path, env: dict) -> bool:
-    for qf in (
-        "%{SIGPGP:pgpsig}",
-        "%{SIGGPG:armor}",
-        "%{OPENPGP:armor}",
-    ):
-        try:
-            result = subprocess.run(
-                ["rpm", "-qp", "--qf", qf, str(rpm_path)],
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=300,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            continue
-        if result.returncode == 0 and (result.stdout or "").strip():
-            return True
-    return False
+_imported_rpm_pubkeys: set[str] = set()
+
+
+def _rpm_pubkey_db() -> Path:
+    raw = (os.environ.get("OREON_RPM_PUBKEY_DB") or "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / ".local" / "share" / "oreon-build" / "rpmdb"
+
+
+def _ensure_signing_pubkey(key_id: str, env: dict) -> Optional[Path]:
+    kid = (key_id or "").strip().lower()
+    if not kid:
+        return None
+    db = _rpm_pubkey_db()
+    db.mkdir(parents=True, exist_ok=True)
+    if kid in _imported_rpm_pubkeys:
+        return db
+    listed = subprocess.run(
+        ["rpm", "--dbpath", str(db), "-q", "gpg-pubkey", "--qf", "%{VERSION}\n"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    have = (listed.stdout or "").lower()
+    if listed.returncode == 0 and kid in have:
+        _imported_rpm_pubkeys.add(kid)
+        return db
+    exported = subprocess.run(
+        ["gpg", "--batch", "--export", "--armor", key_id],
+        capture_output=True,
+        env=env,
+        timeout=60,
+    )
+    if exported.returncode != 0 or not exported.stdout:
+        err = (exported.stderr or b"").decode("utf-8", "replace").strip()
+        logger.error("could not export signing pubkey %s: %s", key_id, err or "(no output)")
+        return None
+    imported = subprocess.run(
+        ["rpm", "--dbpath", str(db), "--import", "-"],
+        input=exported.stdout,
+        capture_output=True,
+        env=env,
+        timeout=60,
+    )
+    if imported.returncode != 0:
+        err = (imported.stderr or b"").decode("utf-8", "replace").strip()
+        logger.error("rpm --import of %s failed: %s", key_id, err or "(no output)")
+        return None
+    _imported_rpm_pubkeys.add(kid)
+    logger.info("imported signing pubkey %s into %s", key_id, db)
+    return db
 
 
 def _rpm_signature_verify_ok(rpm_path: Path, key_id: str, env: dict) -> bool:
-    if not _rpm_has_gpg_signature_header(rpm_path, env):
-        logger.error(
-            "RPM signing left no GPG signature header on %s (key=%s)",
-            rpm_path.name,
-            key_id,
-        )
+    db = _ensure_signing_pubkey(key_id, env)
+    if db is None:
+        logger.error("signing pubkey %s is not available for rpm -K", key_id)
         return False
     try:
-        digests = subprocess.run(
-            ["rpm", "-K", "--nosignature", str(rpm_path)],
+        result = subprocess.run(
+            ["rpm", "--dbpath", str(db), "-Kv", str(rpm_path)],
             capture_output=True,
             text=True,
             env=env,
             timeout=300,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        logger.error("rpm -K --nosignature could not run for %s: %s", rpm_path.name, e)
+        logger.error("rpm -Kv could not run for %s: %s", rpm_path.name, e)
         return False
-    if digests.returncode != 0:
-        out = ((digests.stdout or "") + (digests.stderr or "")).strip()
+    out = ((result.stdout or "") + (result.stderr or "")).strip()
+    if result.returncode != 0 or key_id.lower() not in out.lower():
         logger.error(
-            "RPM digests bad after signing %s (exit %d): %s",
+            "rpm -K did not verify %s with key %s (exit %d): %s",
             rpm_path.name,
-            digests.returncode,
+            key_id,
+            result.returncode,
             out or "(no output)",
         )
         return False
-    try:
-        full = subprocess.run(
-            ["rpm", "-K", str(rpm_path)],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=300,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return True
-    if full.returncode == 0:
-        return True
-    out = ((full.stdout or "") + (full.stderr or "")).lower()
-    if "missing key" in out or "keyid" in out.replace(" ", "") or "key id" in out:
-        return True
-    logger.error(
-        "rpm -K FAILED after signing %s (exit %d): %s",
-        rpm_path.name,
-        full.returncode,
-        ((full.stdout or "") + (full.stderr or "")).strip() or "(no output)",
-    )
-    return False
+    return True
 
 def sign_rpm(rpm_path: Path, key_id: Optional[str] = None) -> bool:
     settings = get_settings()
@@ -587,15 +638,16 @@ def sign_rpm(rpm_path: Path, key_id: Optional[str] = None) -> bool:
             with os.fdopen(fd, "w") as pf:
                 pf.write(phrase)
             os.chmod(pass_path, 0o600)
-        extra = _gpg_sign_extra_args(pass_path, _rpm_buildtime(rpm_path))
+        built = _signature_clock(_rpm_buildtime(rpm_path), _signing_key_created(kid, env))
+        extra = _gpg_sign_extra_args(pass_path, built)
         result = subprocess.run(
             [
-                "rpm",
+                "rpmsign",
                 "--define",
                 f"_gpg_name {kid}",
                 "--define",
                 f"_gpg_sign_cmd_extra_args {extra}",
-                "--addsign",
+                "--resign",
                 str(rpm_path),
             ],
             capture_output=True,
