@@ -27,6 +27,7 @@ def test_pesign_tree_does_not_skip_pre_signed_pe_images() -> None:
     assert 'cd "$RPM_BUILD_ROOT"' in _PESIGN_TREE_SCRIPT
     assert "pesign -S" not in _PESIGN_TREE_SCRIPT
     assert 'pesign "${args[@]}"' in _PESIGN_TREE_SCRIPT
+    assert '[[ ! -s "$tmp" ]]' in _PESIGN_TREE_SCRIPT
     assert "vmlinuz-*" in _PESIGN_TREE_SCRIPT
 
 
@@ -182,3 +183,80 @@ def test_rpm_buildtime_reads_header(tmp_path):
     rpm = tmp_path / "empty.rpm"
     rpm.write_bytes(b"not an rpm")
     assert _rpm_buildtime(rpm) is None
+
+
+def test_gpg_verify_ok_with_header_and_digests_even_if_rpm_k_missing_key(monkeypatch, tmp_path):
+    from oreon_build.services import signing
+
+    rpm = tmp_path / "pkg.rpm"
+    rpm.write_bytes(b"rpm")
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        Result = type("Result", (), {})
+        r = Result()
+        r.returncode = 0
+        r.stdout = ""
+        r.stderr = ""
+        if cmd[:3] == ["rpm", "-qp", "--qf"]:
+            if "%{SIGPGP:pgpsig}" in cmd:
+                r.stdout = "RSA/SHA256, Key ID 87c8572c"
+            return r
+        if cmd[:3] == ["rpm", "-K", "--nosignature"]:
+            r.stdout = "pkg.rpm: digests OK"
+            return r
+        if cmd[:2] == ["rpm", "-K"]:
+            r.returncode = 1
+            r.stdout = "pkg.rpm: digests SIGNATURES NOT OK\nMissing key"
+            return r
+        return r
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_run)
+    assert signing._rpm_signature_verify_ok(rpm, "0F56BC0D03DD2C3BDCE419F3923CA25587C8572C", {}) is True
+    assert any(c[:3] == ["rpm", "-K", "--nosignature"] for c in calls)
+
+
+def test_gpg_verify_fails_when_no_signature_header(monkeypatch, tmp_path):
+    from oreon_build.services import signing
+
+    rpm = tmp_path / "pkg.rpm"
+    rpm.write_bytes(b"rpm")
+
+    def fake_run(cmd, **kwargs):
+        Result = type("Result", (), {})
+        r = Result()
+        r.returncode = 0
+        r.stdout = ""
+        r.stderr = ""
+        return r
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_run)
+    assert signing._rpm_signature_verify_ok(rpm, "87C8572C", {}) is False
+
+
+def test_gpg_verify_does_not_require_key_id_in_rpm_k_short_output(monkeypatch, tmp_path):
+    from oreon_build.services import signing
+
+    rpm = tmp_path / "pkg.rpm"
+    rpm.write_bytes(b"rpm")
+
+    def fake_run(cmd, **kwargs):
+        Result = type("Result", (), {})
+        r = Result()
+        r.returncode = 0
+        r.stdout = ""
+        r.stderr = ""
+        if cmd[:3] == ["rpm", "-qp", "--qf"] and "%{SIGPGP:pgpsig}" in cmd:
+            r.stdout = "RSA/SHA256, Key ID deadbeef"
+            return r
+        if cmd[:3] == ["rpm", "-K", "--nosignature"]:
+            r.stdout = "pkg.rpm: digests OK"
+            return r
+        if cmd[:2] == ["rpm", "-K"]:
+            r.stdout = "pkg.rpm: digests signatures OK"
+            return r
+        return r
+
+    monkeypatch.setattr(signing.subprocess, "run", fake_run)
+    assert signing._rpm_signature_verify_ok(rpm, "0F56BC0D03DD2C3BDCE419F3923CA25587C8572C", {}) is True

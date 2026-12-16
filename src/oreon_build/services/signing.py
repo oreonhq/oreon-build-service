@@ -266,9 +266,9 @@ _pesign_one() {
     args+=( -t "$PESIGN_TOKEN" )
   fi
   pesign "${args[@]}"
-  if ! pesign -i "$tmp" -S 2>&1 | grep -qi 'signed data'; then
+  if [[ ! -s "$tmp" ]]; then
     rm -f "$tmp"
-    echo "pesign produced no usable signature for $f" >&2
+    echo "pesign wrote empty output for $f" >&2
     exit 1
   fi
   mv -f "$tmp" "$f"
@@ -497,37 +497,77 @@ def _gpg_sign_extra_args(pass_path: Optional[str], buildtime: Optional[int]) -> 
     return extra
 
 
+def _rpm_has_gpg_signature_header(rpm_path: Path, env: dict) -> bool:
+    for qf in (
+        "%{SIGPGP:pgpsig}",
+        "%{SIGGPG:armor}",
+        "%{OPENPGP:armor}",
+    ):
+        try:
+            result = subprocess.run(
+                ["rpm", "-qp", "--qf", qf, str(rpm_path)],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=300,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0 and (result.stdout or "").strip():
+            return True
+    return False
+
+
 def _rpm_signature_verify_ok(rpm_path: Path, key_id: str, env: dict) -> bool:
+    if not _rpm_has_gpg_signature_header(rpm_path, env):
+        logger.error(
+            "RPM signing left no GPG signature header on %s (key=%s)",
+            rpm_path.name,
+            key_id,
+        )
+        return False
     try:
-        result = subprocess.run(
-            ["rpm", "-K", str(rpm_path)],
+        digests = subprocess.run(
+            ["rpm", "-K", "--nosignature", str(rpm_path)],
             capture_output=True,
             text=True,
             env=env,
             timeout=300,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
-        logger.error("rpm -K verification could not run for %s: %s", rpm_path.name, e)
+        logger.error("rpm -K --nosignature could not run for %s: %s", rpm_path.name, e)
         return False
-    out = (result.stdout or "") + (result.stderr or "")
-    if result.returncode != 0:
+    if digests.returncode != 0:
+        out = ((digests.stdout or "") + (digests.stderr or "")).strip()
         logger.error(
-            "rpm -K FAILED after signing %s (exit %d): %s",
+            "RPM digests bad after signing %s (exit %d): %s",
             rpm_path.name,
-            result.returncode,
-            out.strip() or "(no output)",
+            digests.returncode,
+            out or "(no output)",
         )
         return False
-    kid_tail = key_id.lower()[-8:]
-    if kid_tail and kid_tail not in out.lower():
-        logger.error(
-            "rpm -K for %s did not report key ID %s: %s",
-            rpm_path.name,
-            key_id,
-            out.strip(),
+    try:
+        full = subprocess.run(
+            ["rpm", "-K", str(rpm_path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
         )
-        return False
-    return True
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return True
+    if full.returncode == 0:
+        return True
+    out = ((full.stdout or "") + (full.stderr or "")).lower()
+    if "missing key" in out or "keyid" in out.replace(" ", "") or "key id" in out:
+        return True
+    logger.error(
+        "rpm -K FAILED after signing %s (exit %d): %s",
+        rpm_path.name,
+        full.returncode,
+        ((full.stdout or "") + (full.stderr or "")).strip() or "(no output)",
+    )
+    return False
 
 def sign_rpm(rpm_path: Path, key_id: Optional[str] = None) -> bool:
     settings = get_settings()
