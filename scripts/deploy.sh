@@ -101,6 +101,17 @@ if ! command -v cargo2rpm &>/dev/null || ! command -v cargo &>/dev/null; then
   echo "WARNING: cargo2rpm and/or cargo missing on PATH (needed for cargo DynamicBuildRequires)."
 fi
 
+if command -v dnf &>/dev/null && ! command -v appstream-builder &>/dev/null; then
+  echo "Installing appstream-builder for repo AppStream metadata..."
+  if ! sudo dnf install -y libappstream-glib libappstream-glib-builder; then
+    echo "WARNING: could not install libappstream-glib-builder."
+    echo "  sudo dnf install -y libappstream-glib libappstream-glib-builder"
+  fi
+fi
+if ! command -v appstream-builder &>/dev/null && [ ! -x "$HOME/.local/opt/appstream/usr/bin/appstream-builder" ]; then
+  echo "WARNING: appstream-builder missing. Plasma Discover will not see apps from these repos."
+fi
+
 if ! rpm -q go-vendor-tools &>/dev/null; then
   echo "NOTE: go-vendor-tools not installed. golang generate falls back to static BRs."
   echo "  Optional: sudo dnf install -y --repofrompath=oreon-testing,${OREON_TESTING_REPO} --repo=oreon-testing go-vendor-tools"

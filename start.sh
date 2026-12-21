@@ -115,6 +115,10 @@ if ! command -v createrepo_c &>/dev/null; then
   echo "WARNING: createrepo_c not on PATH. Install it for repodata refresh (e.g. dnf install createrepo_c)."
 fi
 
+if ! command -v appstream-builder &>/dev/null && [ ! -x "$HOME/.local/opt/appstream/usr/bin/appstream-builder" ]; then
+  echo "WARNING: appstream-builder not found. Install libappstream-glib-builder so Discover can see repo apps."
+fi
+
 export TMPDIR="${OREON_DISK_TMPDIR:-$HOME/.oreon/tmp}"
 export TEMP="$TMPDIR"
 export TMP="$TMPDIR"

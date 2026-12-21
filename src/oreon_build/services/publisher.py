@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import gzip
 import hashlib
+import io
 import logging
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -818,6 +821,215 @@ def _write_staged_rpm(path: Path, data: bytes) -> None:
     os.utime(path, None)
 
 
+def _appstream_timeout_sec() -> int:
+    raw = (os.environ.get("OREON_APPSTREAM_TIMEOUT_SEC") or "3600").strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 3600
+    return max(60, min(n, 8 * 3600))
+
+def _appstream_origin(r2_prefix: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", (r2_prefix or "").strip().strip("/"))
+    return cleaned or "oreon"
+
+def _appstream_tool_paths() -> tuple[Path, Path, Path] | None:
+    home_opt = Path.home() / ".local" / "opt" / "appstream"
+    candidates = [
+        (
+            Path("/usr/bin/appstream-builder"),
+            Path("/usr/lib64/asb-plugins-5"),
+            Path("/usr/lib64"),
+        ),
+        (
+            home_opt / "usr" / "bin" / "appstream-builder",
+            home_opt / "usr" / "lib64" / "asb-plugins-5",
+            home_opt / "usr" / "lib64",
+        ),
+    ]
+    env_bin = (os.environ.get("OREON_APPSTREAM_BUILDER") or "").strip()
+    if env_bin:
+        p = Path(env_bin)
+        plugin = Path(os.environ.get("OREON_APPSTREAM_PLUGINS") or "/usr/lib64/asb-plugins-5")
+        libdir = Path(os.environ.get("OREON_APPSTREAM_LIBDIR") or str(p.parent.parent / "lib64"))
+        candidates.insert(0, (p, plugin, libdir))
+    for binary, plugins, libdir in candidates:
+        if binary.is_file() and plugins.is_dir():
+            return binary, plugins, libdir
+    which = shutil.which("appstream-builder")
+    if which:
+        binary = Path(which)
+        plugins = Path("/usr/lib64/asb-plugins-5")
+        if plugins.is_dir():
+            return binary, plugins, Path("/usr/lib64")
+    return None
+
+def _repodata_has_appstream(repodata_dir: Path) -> bool:
+    repomd = repodata_dir / "repomd.xml"
+    if not repomd.is_file():
+        return False
+    try:
+        root = ET.parse(repomd).getroot()
+    except ET.ParseError:
+        return False
+    types = set()
+    for data in root:
+        tag = data.tag.rsplit("}", 1)[-1]
+        if tag == "data":
+            types.add(data.get("type") or "")
+    if "appstream" not in types or "appstream-icons" not in types:
+        return False
+    names = [p.name for p in repodata_dir.iterdir() if p.is_file()]
+    has_xml = any("appstream.xml" in n for n in names)
+    has_icons = any("appstream-icons.tar" in n for n in names)
+    return has_xml and has_icons
+
+def _run_appstream_builder(cmd: list[str], *, libdir: Path, plugins: Path) -> subprocess.CompletedProcess[str]:
+    timeout_s = _appstream_timeout_sec()
+    system_plugins = Path("/usr/lib64/asb-plugins-5")
+    env = os.environ.copy()
+    if system_plugins.is_dir() and (Path("/usr/lib64/libappstream-glib.so.8").exists() or Path("/usr/lib64/libappstream-glib.so.8.0.10").exists()):
+        return subprocess.run(
+            cmd,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env=env,
+        )
+    overlay = (
+        "set -euo pipefail; "
+        "OV=$(mktemp -d /tmp/oreon-asb-ov.XXXXXX); "
+        "mkdir -p \"$OV/upper\" \"$OV/work\"; "
+        f"cp -a {plugins} \"$OV/upper/\"; "
+        f"cp -a {libdir}/libappstream-glib.so.8* \"$OV/upper/\" 2>/dev/null || true; "
+        "mount -t overlay overlay -o lowerdir=/usr/lib64,upperdir=\"$OV/upper\",workdir=\"$OV/work\" /usr/lib64; "
+        "exec \"$@\""
+    )
+    wrapped = [
+        "unshare",
+        "--user",
+        "--map-root-user",
+        "--mount",
+        "bash",
+        "-c",
+        overlay,
+        "oreon-asb",
+        *cmd,
+    ]
+    return subprocess.run(
+        wrapped,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+        env=env,
+    )
+
+def _modifyrepo_add(repodata_dir: Path, metadata_file: Path, mdtype: str) -> None:
+    proc = subprocess.run(
+        [
+            "modifyrepo_c",
+            "--no-compress",
+            f"--mdtype={mdtype}",
+            str(metadata_file),
+            str(repodata_dir),
+        ],
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        raise RuntimeError(f"modifyrepo_c failed adding {mdtype}: {detail}")
+
+def _modifyrepo_remove(repodata_dir: Path, mdtype: str) -> None:
+    subprocess.run(
+        ["modifyrepo_c", "--remove", mdtype, str(repodata_dir)],
+        check=False,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+def _publish_appstream_metadata(
+    repo_root: Path,
+    r2_prefix: str,
+    *,
+    container: Path | None = None,
+) -> None:
+    tools = _appstream_tool_paths()
+    if tools is None:
+        raise RuntimeError(
+            "appstream-builder is missing. Install libappstream-glib-builder so repo metadata can include AppStream data."
+        )
+    binary, plugins, libdir = tools
+    rpms_dir = repo_root / "RPMS"
+    if not rpms_dir.is_dir():
+        raise RuntimeError(f"no RPMS dir under {repo_root} for AppStream compose")
+    repodata_dir = repo_root / "repodata"
+    if not (repodata_dir / "repomd.xml").is_file():
+        raise RuntimeError(f"repomd.xml missing under {repodata_dir}")
+    work_parent = container if container is not None else repo_root
+    work = work_parent / ".appstream"
+    if work.exists():
+        shutil.rmtree(work)
+    out_dir = work / "out"
+    cache_dir = work / "cache"
+    tmp_dir = work / "tmp"
+    icons_dir = work / "icons"
+    log_dir = work / "logs"
+    for d in (out_dir, cache_dir, tmp_dir, icons_dir, log_dir):
+        d.mkdir(parents=True, exist_ok=True)
+    origin = _appstream_origin(r2_prefix)
+    cmd = [
+        str(binary),
+        f"--packages-dir={rpms_dir}",
+        f"--output-dir={out_dir}",
+        f"--cache-dir={cache_dir}",
+        f"--temp-dir={tmp_dir}",
+        f"--icons-dir={icons_dir}",
+        f"--log-dir={log_dir}",
+        "--basename=appstream",
+        f"--origin={origin}",
+        "--min-icon-size=32",
+    ]
+    _progress(f"{r2_prefix} composing AppStream metadata")
+    try:
+        proc = _run_appstream_builder(cmd, libdir=libdir, plugins=plugins)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"appstream-builder timed out for {r2_prefix}") from e
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        raise RuntimeError(f"appstream-builder failed for {r2_prefix}: {detail}")
+    xml_gz = out_dir / "appstream.xml.gz"
+    icons_gz = out_dir / "appstream-icons.tar.gz"
+    ignore_gz = out_dir / "appstream-ignore.xml.gz"
+    if not xml_gz.is_file():
+        raise RuntimeError(f"appstream-builder produced no catalog for {r2_prefix}")
+    if not icons_gz.is_file():
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w"):
+            pass
+        icons_gz.write_bytes(gzip.compress(buf.getvalue()))
+    for mdtype in ("appstream", "appstream-icons", "appstream-ignore"):
+        _modifyrepo_remove(repodata_dir, mdtype)
+    for leftover in list(repodata_dir.iterdir()):
+        if leftover.is_file() and "appstream" in leftover.name:
+            leftover.unlink()
+    _modifyrepo_add(repodata_dir, xml_gz, "appstream")
+    _modifyrepo_add(repodata_dir, icons_gz, "appstream-icons")
+    if ignore_gz.is_file():
+        _modifyrepo_add(repodata_dir, ignore_gz, "appstream-ignore")
+    if not _repodata_has_appstream(repodata_dir):
+        raise RuntimeError(f"AppStream metadata missing from repomd after compose for {r2_prefix}")
+    logger.info("AppStream metadata composed for %s origin=%s", r2_prefix, origin)
+
 def _run_createrepo(
     repo_dir: Path,
     *,
@@ -1107,12 +1319,26 @@ def update_repodata_at_prefix(
                 _progress(f"{r2_prefix} synced {rpm_count} RPMs ({fetched} fetched), running createrepo_c")
                 if fetched == 0:
                     repodata_local = _repodata_looks_valid(repo_root, min_packages=len(rpm_keys))
-                    if repodata_local:
+                    if repodata_local and _repodata_has_appstream(repo_root / "repodata"):
                         logger.info("No RPM changes at %s, skipping createrepo_c", r2_prefix)
+                        return True
+                    if repodata_local:
+                        _publish_appstream_metadata(repo_root, r2_prefix, container=container)
+                        repodata_dir = repo_root / "repodata"
+                        _validate_repodata_sane(repo_root, min_packages=rpm_count)
+                        new_filenames = {f.name for f in repodata_dir.iterdir() if f.is_file()}
+                        repomd = repodata_dir / "repomd.xml"
+                        if repomd.exists():
+                            sign_repomd(repomd)
+                        _upload_repodata_dir_ordered(client, r2_prefix, repodata_dir)
+                        _purge_repodata_cache(r2_prefix)
+                        _cleanup_old_repodata(client, r2_prefix, new_filenames)
+                        logger.info("Updated AppStream repodata at R2 prefix %s", r2_prefix)
                         return True
                 _repair_corrupt_local_rpms(client, rpms_prefix, rpms_dir)
                 _run_createrepo(repo_root, container=container, force_full=False)
 
+            _publish_appstream_metadata(repo_root, r2_prefix, container=container)
             _progress(f"{r2_prefix} createrepo_c done, uploading repodata to R2")
             repodata_dir = repo_root / "repodata"
             if repodata_dir.exists():
@@ -1181,9 +1407,13 @@ def publish_rpms_to_r2(
                         cache_control=REPO_RPM_CACHE_CONTROL,
                     )
             _run_createrepo(repo_root)
+            _publish_appstream_metadata(repo_root, r2_prefix)
             repodata_dir = repo_root / "repodata"
             if repodata_dir.exists():
                 new_filenames = {f.name for f in repodata_dir.iterdir()}
+                repomd = repodata_dir / "repomd.xml"
+                if repomd.exists():
+                    sign_repomd(repomd)
                 _upload_repodata_dir_ordered(client, r2_prefix, repodata_dir)
 
                 _cleanup_old_repodata(client, r2_prefix, new_filenames)

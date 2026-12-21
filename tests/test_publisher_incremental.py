@@ -85,8 +85,15 @@ def test_skip_createrepo_when_no_rpm_changes(tmp_path: Path) -> None:
     (rpms_dir / "foo-1-1.x86_64.rpm").write_bytes(b"rpm")
     repodata = repo_root / "repodata"
     repodata.mkdir()
-    (repodata / "repomd.xml").write_text("<?xml version='1.0'?><repomd/>")
+    (repodata / "repomd.xml").write_text(
+        "<?xml version='1.0'?><repomd>"
+        "<data type='appstream'><location href='repodata/appstream.xml.gz'/></data>"
+        "<data type='appstream-icons'><location href='repodata/appstream-icons.tar.gz'/></data>"
+        "</repomd>"
+    )
     (repodata / "deadbeef-primary.xml.zst").write_bytes(b"x" * 4096)
+    (repodata / "appstream.xml.gz").write_bytes(b"xml")
+    (repodata / "appstream-icons.tar.gz").write_bytes(b"icons")
 
     client = MagicMock()
     client.list_objects.return_value = [{"key": f"{prefix}/RPMS/foo-1-1.x86_64.rpm", "size": 3, "etag": "abc"}]
@@ -97,12 +104,50 @@ def test_skip_createrepo_when_no_rpm_changes(tmp_path: Path) -> None:
         patch("oreon_build.services.publisher._count_primary_packages", return_value=1),
         patch("oreon_build.services.publisher._sync_rpms_dir_from_r2", return_value=(1, 0)) as sync,
         patch("oreon_build.services.publisher._run_createrepo") as createrepo,
+        patch("oreon_build.services.publisher._publish_appstream_metadata") as appstream,
     ):
         ok = update_repodata_at_prefix(prefix, r2_client=client)
 
     assert ok is True
     sync.assert_called_once()
     createrepo.assert_not_called()
+    appstream.assert_not_called()
+
+
+def test_missing_appstream_refreshes_without_rpm_changes(tmp_path: Path) -> None:
+    prefix = "oreon-11-rp1/dev/x86_64"
+    container = tmp_path / "stage"
+    repo_root = container / "repo"
+    rpms_dir = repo_root / "RPMS"
+    rpms_dir.mkdir(parents=True)
+    (rpms_dir / "foo-1-1.x86_64.rpm").write_bytes(b"rpm")
+    repodata = repo_root / "repodata"
+    repodata.mkdir()
+    (repodata / "repomd.xml").write_text("<?xml version='1.0'?><repomd/>")
+    (repodata / "deadbeef-primary.xml.zst").write_bytes(b"x" * 4096)
+
+    client = MagicMock()
+    client.list_objects.return_value = [{"key": f"{prefix}/RPMS/foo-1-1.x86_64.rpm", "size": 3, "etag": "abc"}]
+
+    with (
+        patch("oreon_build.services.publisher._repo_temp_dir_parent", return_value=str(tmp_path)),
+        patch("oreon_build.services.publisher._stage_container_for_prefix", return_value=container),
+        patch("oreon_build.services.publisher._count_primary_packages", return_value=1),
+        patch("oreon_build.services.publisher._sync_rpms_dir_from_r2", return_value=(1, 0)),
+        patch("oreon_build.services.publisher._run_createrepo") as createrepo,
+        patch("oreon_build.services.publisher._publish_appstream_metadata") as appstream,
+        patch("oreon_build.services.publisher._validate_repodata_sane"),
+        patch("oreon_build.services.publisher._upload_repodata_dir_ordered") as upload,
+        patch("oreon_build.services.publisher._cleanup_old_repodata"),
+        patch("oreon_build.services.publisher._purge_repodata_cache"),
+        patch("oreon_build.services.publisher.sign_repomd"),
+    ):
+        ok = update_repodata_at_prefix(prefix, r2_client=client)
+
+    assert ok is True
+    createrepo.assert_not_called()
+    appstream.assert_called_once()
+    upload.assert_called_once()
 
 
 def test_staged_update_on_warm_mirror_runs_full_update_not_includepkg(tmp_path: Path) -> None:
@@ -132,6 +177,7 @@ def test_staged_update_on_warm_mirror_runs_full_update_not_includepkg(tmp_path: 
         patch("oreon_build.services.publisher._count_primary_packages", return_value=120),
         patch("oreon_build.services.publisher._sync_rpms_dir_from_r2") as sync,
         patch("oreon_build.services.publisher._run_createrepo") as createrepo,
+        patch("oreon_build.services.publisher._publish_appstream_metadata"),
         patch("oreon_build.services.publisher._validate_repodata_sane"),
         patch("oreon_build.services.publisher._upload_repodata_dir_ordered"),
         patch("oreon_build.services.publisher._cleanup_old_repodata"),
@@ -177,6 +223,7 @@ def test_warm_staged_publish_drops_local_rpms_pruned_from_r2(tmp_path: Path) -> 
         patch("oreon_build.services.publisher._count_primary_packages", return_value=120),
         patch("oreon_build.services.publisher._sync_rpms_dir_from_r2") as sync,
         patch("oreon_build.services.publisher._run_createrepo") as createrepo,
+        patch("oreon_build.services.publisher._publish_appstream_metadata"),
         patch("oreon_build.services.publisher._validate_repodata_sane"),
         patch("oreon_build.services.publisher._upload_repodata_dir_ordered"),
         patch("oreon_build.services.publisher._cleanup_old_repodata"),
@@ -220,6 +267,7 @@ def test_staged_identical_version_rebuild_always_runs_createrepo(tmp_path: Path)
         patch("oreon_build.services.publisher._sync_rpms_dir_from_r2") as sync,
         patch("oreon_build.services.publisher._clear_createrepo_cache") as clear_cache,
         patch("oreon_build.services.publisher._run_createrepo") as createrepo,
+        patch("oreon_build.services.publisher._publish_appstream_metadata"),
         patch("oreon_build.services.publisher._validate_repodata_sane"),
         patch("oreon_build.services.publisher._upload_repodata_dir_ordered"),
         patch("oreon_build.services.publisher._cleanup_old_repodata"),
@@ -286,6 +334,7 @@ def test_force_full_warm_mirror_still_syncs_from_r2(tmp_path: Path) -> None:
         patch("oreon_build.services.publisher._sync_rpms_dir_from_r2", return_value=(120, 1)) as sync,
         patch("oreon_build.services.publisher._clear_createrepo_cache") as clear_cache,
         patch("oreon_build.services.publisher._run_createrepo") as createrepo,
+        patch("oreon_build.services.publisher._publish_appstream_metadata"),
         patch("oreon_build.services.publisher._validate_repodata_sane"),
         patch("oreon_build.services.publisher._upload_repodata_dir_ordered"),
         patch("oreon_build.services.publisher._cleanup_old_repodata"),
@@ -330,6 +379,7 @@ def test_staged_publish_with_truncated_local_repodata_pulls_r2_baseline_not_full
         patch("oreon_build.services.publisher._repodata_looks_valid", looks_valid),
         patch("oreon_build.services.publisher._sync_repodata_from_r2", side_effect=_fake_sync_repodata) as sync_repodata,
         patch("oreon_build.services.publisher._run_createrepo") as createrepo,
+        patch("oreon_build.services.publisher._publish_appstream_metadata"),
         patch("oreon_build.services.publisher._validate_repodata_sane"),
         patch("oreon_build.services.publisher._upload_repodata_dir_ordered"),
         patch("oreon_build.services.publisher._cleanup_old_repodata"),
