@@ -530,8 +530,6 @@ def _signature_clock(buildtime: Optional[int], key_created: Optional[int]) -> Op
 
 def _gpg_sign_extra_args(pass_path: Optional[str], buildtime: Optional[int]) -> str:
     extra = "--batch --no-tty"
-    if buildtime:
-        extra += f" --ignore-time-conflict --faked-system-time {buildtime}!"
     if pass_path:
         extra += f" --pinentry-mode loopback --passphrase-file {shlex.quote(pass_path)}"
     return extra
